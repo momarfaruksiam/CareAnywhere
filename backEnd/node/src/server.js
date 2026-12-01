@@ -65,7 +65,7 @@ app.use((error, req, res, next) => {
 // Start server
 const PORT = process.env.PORT || 5000
 
-app.listen(PORT, '0.0.0.0', error => {
+app.listen(PORT, error => {
     if (error) {
         console.error(
             'Could not start the CareAnywhere server:',
