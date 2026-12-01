@@ -11,7 +11,13 @@ const app = express()
 
 app.use(helmet())
 
-app.use(cors({withCredentials: true}))
+app.use(cors({
+    origin: [
+        'http://localhost:5173',
+        process.env.CLIENT_URL
+    ],
+    credentials: true
+}))
 
 app.use(routes)
 
