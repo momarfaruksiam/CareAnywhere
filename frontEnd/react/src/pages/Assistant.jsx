@@ -438,13 +438,16 @@ export default function Assistant() {
                 response = await fetch(`${serverUrl}/api/v1/assistant/chat`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
-                    credentials: 'include',
                     body: JSON.stringify({ conversationId: chatId, conversation: requestConversation(history) }),
                     signal: controller.signal
                 })
-            } catch {
+            } catch (error) {
                 controller.signal.throwIfAborted()
-                throw new Error('Could not reach the Assistant server. Check that it is running and allows requests from this site.')
+                console.error('Assistant connection error:', error)
+
+                throw new Error(
+                    'Could not reach the Assistant server.'
+                )
             }
 
             if (response.status === 404) {
