@@ -9,22 +9,28 @@ const routes = require('./routes/routes')
 
 const app = express()
 
+// Allowed origins
+const allowedOrigins = [
+    'http://localhost:5173',
+    process.env.CLIENT_URL
+].filter(Boolean)
+
+// Middlewares
 app.use(helmet())
 
 app.use(cors({
-    origin: [
-        'http://localhost:5173',
-        process.env.CLIENT_URL
-    ],
+    origin: allowedOrigins,
     credentials: true
 }))
 
-app.use(routes)
-
-app.use(express.json())
+app.use(express.json({ limit: '30mb' }))
 app.use(express.urlencoded({ extended: true }))
 app.use(cookieParser())
 
+// Routes
+app.use(routes)
+
+// Server health check
 app.get('/', (req, res) => {
     res.status(200).json({
         success: true,
@@ -32,27 +38,44 @@ app.get('/', (req, res) => {
     })
 })
 
-// Parser errors can contain part of the request body. Return only the status text.
-app.use((error, _req, res, next) => {
+// Error handling middleware
+app.use((error, req, res, next) => {
     if (res.headersSent) return next(error)
     if (res.destroyed) return
 
     const errorStatus = error.status || error.statusCode
-    const status = Number.isInteger(errorStatus) && errorStatus >= 400 && errorStatus <= 599
-        ? errorStatus
-        : 500
+
+    const status =
+        Number.isInteger(errorStatus) &&
+            errorStatus >= 400 &&
+            errorStatus <= 599
+            ? errorStatus
+            : 500
+
     const message = STATUS_CODES[status] || 'Request failed'
+
     res.set('Cache-Control', 'no-store')
-    res.status(status).type('html').send(`<!DOCTYPE html><html lang="en"><title>Error</title><body><pre>${message}</pre></body></html>`)
+
+    res.status(status).json({
+        success: false,
+        message
+    })
 })
 
+// Start server
 const PORT = process.env.PORT || 5000
 
 app.listen(PORT, '0.0.0.0', error => {
     if (error) {
-        console.error('Could not start the CareAnywhere server:', error.code || 'listen failed')
+        console.error(
+            'Could not start the CareAnywhere server:',
+            error.code || 'listen failed'
+        )
+
         process.exitCode = 1
         return
     }
+
     console.log(`Server is running on port ${PORT}`)
+    console.log('Allowed origins:', allowedOrigins)
 })
