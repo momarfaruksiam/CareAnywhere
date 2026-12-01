@@ -5,18 +5,7 @@ import Map from '../components/nearbyHealthCares/Map'
 import NearbyPlaces from '../components/nearbyHealthCares/NearbyPlaces'
 import MapLegend from '../components/nearbyHealthCares/MapLegend'
 
-const facilityTypes = ['hospital', 'clinic', 'pharmacy', 'doctors']
-
-function validCoordinates(lat, lng) {
-    return Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180
-}
-
-function distanceBetween(origin, lat, lng) {
-    const radians = degrees => degrees * Math.PI / 180
-    const a = Math.sin(radians(lat - origin.lat) / 2) ** 2 +
-        Math.cos(radians(origin.lat)) * Math.cos(radians(lat)) * Math.sin(radians(lng - origin.lng) / 2) ** 2
-    return 6371 * 2 * Math.asin(Math.sqrt(Math.min(1, a)))
-}
+import { findNearbyHealthcare, validCoordinates } from '../components/nearbyHealthCares/findNearbyHealthcare'
 
 export default function NearbyHealthCares() {
     const [location, setLocation] = useState(null)
@@ -47,34 +36,7 @@ export default function NearbyHealthCares() {
         setPlaces([])
 
         try {
-            const query = `[out:json][timeout:25];nwr["amenity"~"^(${facilityTypes.join('|')})$"](around:${searchRadius},${coords.lat},${coords.lng});out center;`
-            const response = await fetch('https://overpass-api.de/api/interpreter', {
-                method: 'POST',
-                body: new URLSearchParams({ data: query }),
-                signal: AbortSignal.any([controller.signal, AbortSignal.timeout(35000)])
-            })
-            if (!response.ok) throw new Error('Overpass request failed')
-            const data = await response.json()
-            if (!Array.isArray(data?.elements) || data.remark) throw new Error('Incomplete Overpass response')
-
-            const results = data.elements.flatMap(item => {
-                const lat = item?.lat ?? item?.center?.lat
-                const lng = item?.lon ?? item?.center?.lon
-                const tags = item?.tags
-                if (!validCoordinates(lat, lng) || !facilityTypes.includes(tags?.amenity)) return []
-
-                return [{
-                    id: `${item.type}-${item.id}`,
-                    name: tags.name || tags['name:en'] || 'Unnamed facility',
-                    type: tags.amenity,
-                    lat,
-                    lng,
-                    address: [tags['addr:housenumber'], tags['addr:street'], tags['addr:city']].filter(Boolean).join(', '),
-                    phone: tags.phone || tags['contact:phone'],
-                    distance: distanceBetween(coords, lat, lng)
-                }]
-            }).sort((a, b) => a.distance - b.distance)
-
+            const results = await findNearbyHealthcare(coords, searchRadius, controller.signal)
             if (!controller.signal.aborted) setPlaces(results)
         } catch (failure) {
             if (!controller.signal.aborted) {
@@ -119,6 +81,14 @@ export default function NearbyHealthCares() {
     }
 
     const filteredPlaces = places.filter(place => category === 'all' || place.type === category)
+    let searchStatus = 'Use Search near me or choose a location on the map.'
+    if (loading) {
+        searchStatus = 'Searching nearby healthcare facilities…'
+    } else if (error) {
+        searchStatus = 'Search could not be completed.'
+    } else if (location) {
+        searchStatus = `${filteredPlaces.length} matching facilities in the ${radius / 1000} km search area.`
+    }
 
     return (
         <main className='flex-1 overflow-y-auto px-2'>
@@ -136,10 +106,7 @@ export default function NearbyHealthCares() {
                 }} />
 
                 <p role='status' className='text-sm text-subtext'>
-                    {loading ? 'Searching nearby healthcare facilities…'
-                        : error ? 'Search could not be completed.'
-                            : location ? `${filteredPlaces.length} matching facilities in the ${radius / 1000} km search area.`
-                                : 'Use Search near me or choose a location on the map.'}
+                    {searchStatus}
                 </p>
                 {error && <p role='alert' className='rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm'>{error}</p>}
 

@@ -1,16 +1,23 @@
-# React + Vite
+# CareAnywhere React frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+## Local development
 
-Currently, two official plugins are available:
+Run `npm ci` and `npm start` in `backEnd/node`. Set `OPENAI_API_KEY` in the backend environment for chat. The Node server listens on port 5000 by default.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+In a second terminal, run `npm ci` and `npm run dev` in `frontEnd/react`. Vite forwards local Assistant requests to Node on port 5000. Camera, voice and automatic location access require HTTPS or localhost. Nearby Healthcare also supports choosing a location on the map.
 
-## React Compiler
+## Index the Assistant's reference book
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Keep `Medical_book.pdf` in `backEnd/node/src/data`. Run the backend with Node.js 22.13 or later. The first book search after startup builds the index in memory. Restart the backend after replacing the PDF.
 
-## Expanding the Oxlint configuration
+Node searches the local index and sends up to three matching excerpts to OpenAI with the request. Book references show the PDF page and the passage's line range within the extracted text on that page. The reference is an older volume with limited topic coverage.
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript in your project.
+## Production setup
+
+- Build from `frontEnd/react` with `npm run build`. Serve the generated `dist` directory.
+- Set `VITE_SERVER_URL` before building to the public HTTPS origin of the Node backend. Keep provider credentials in the Node environment.
+- Set Node's `CLIENT_URL` to the frontend origin, including the scheme and without a trailing slash.
+- Configure the frontend host to serve `index.html` for client-side routes such as `/nearby-healthcares`. On Netlify, the SPA rewrite has source `/*`, destination `/index.html`, and status `200`.
+- Use HTTPS for both services. The Assistant is available to guests, and Node applies a per-IP rate limit. If you deploy behind a reverse proxy, verify how the host forwards client IPs and configure trusted proxies for that deployment.
+
+The production frontend build and lint checks are available as `npm run build` and `npm run lint`.

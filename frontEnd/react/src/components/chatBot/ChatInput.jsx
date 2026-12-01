@@ -6,8 +6,10 @@ import { BsReverseLayoutTextSidebarReverse } from 'react-icons/bs'
 
 import Camera from './Camera'
 import Voice from './Voice'
-import ImageUpload from './ImageUpload'
+import FileUpload from './FileUpload'
 import Attachments from './Attachments'
+
+const messageLimit = 40000
 
 export default function ChatInput({
     message,
@@ -20,6 +22,7 @@ export default function ChatInput({
     stopGeneration,
     setError,
     setOpenHistory,
+    onFindClinics,
     activeId
 }) {
 
@@ -32,34 +35,22 @@ export default function ChatInput({
 
         const element = textareaRef.current
 
-        if (element) {
-
-            element.style.height = 'auto'
-
-            element.style.height =
-                `${Math.min(element.scrollHeight, 200)}px`
-
-        }
+        if (!element) return
+        element.style.height = 'auto'
+        element.style.height = `${Math.min(element.scrollHeight, 200)}px`
 
     }, [message])
 
 
-    const handleKeyDown = e => {
-
-        if (
-            e.key === 'Enter' &&
-            !e.shiftKey &&
-            !e.nativeEvent.isComposing
-        ) {
-
-            e.preventDefault()
-
-            sendMessage()
-
-        }
-
+    function handleKeyDown(event) {
+        if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+        event.preventDefault()
+        sendMessage()
     }
 
+    function addTranscript(text) {
+        setMessage(previous => `${previous} ${text}`.trim().slice(0, messageLimit))
+    }
 
     return (
         <div className='container mx-auto shrink-0 pt-8 pb-2'>
@@ -67,20 +58,32 @@ export default function ChatInput({
             <div className='border border-border p-2 rounded-xl bg-card relative'>
 
                 {/* History */}
-                <button
-                    type='button'
-                    onClick={() => setOpenHistory(true)}
-                    title='Conversation history'
-                    className='absolute -top-8 text-subtext text-xl md:text-2xl cursor-pointer'
-                >
-                    <BsReverseLayoutTextSidebarReverse />
-                </button>
+                <div className='absolute -top-8 flex items-center gap-3'>
+                    <button
+                        type='button'
+                        onClick={() => setOpenHistory(true)}
+                        title='Conversation history'
+                        className='cursor-pointer text-xl text-subtext md:text-2xl'
+                    >
+                        <BsReverseLayoutTextSidebarReverse />
+                    </button>
+                    <button
+                        type='button'
+                        onClick={onFindClinics}
+                        disabled={loading}
+                        title='Look up clinics within 1 km using OpenStreetMap'
+                        className='cursor-pointer rounded border border-border bg-card px-2 py-0.5 text-sm text-main disabled:opacity-40'
+                    >
+                        Find clinics near me
+                    </button>
+                </div>
 
 
                 {/* Attachments */}
                 <Attachments
                     attachments={attachments}
                     removeAttachment={removeAttachment}
+                    disabled={loading}
                 />
 
 
@@ -90,7 +93,7 @@ export default function ChatInput({
                     aria-label='Message'
                     rows={1}
                     value={message}
-                    maxLength={40000}
+                        maxLength={messageLimit}
                     disabled={loading}
                     onChange={e => setMessage(e.target.value)}
                     onKeyDown={handleKeyDown}
@@ -105,7 +108,7 @@ export default function ChatInput({
 
                         <li>
 
-                            <ImageUpload
+                            <FileUpload
                                 onSelect={addAttachments}
                                 disabled={loading}
                             />
@@ -140,15 +143,7 @@ export default function ChatInput({
                                 key={activeId || 'new-chat'}
                                 disabled={loading}
                                 onError={setError}
-                                onTranscript={text => {
-
-                                    setMessage(prev =>
-                                        `${prev} ${text}`
-                                            .trim()
-                                            .slice(0, 40000)
-                                    )
-
-                                }}
+                                onTranscript={addTranscript}
                             />
 
                         </li>
@@ -159,7 +154,7 @@ export default function ChatInput({
                     <div className='flex items-center gap-2 shrink-0'>
 
                         <span className='text-xs text-subtext'>
-                            {message.length} / 40000
+                            {message.length} / {messageLimit}
                         </span>
 
 

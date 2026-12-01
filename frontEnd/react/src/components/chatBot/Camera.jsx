@@ -14,6 +14,7 @@ export default function Camera({ onClose, onCapture }) {
 
     const videoRef = useRef(null)
     const streamRef = useRef(null)
+    const captureRef = useRef(null)
 
     const [facingMode, setFacingMode] = useState('environment')
     const [error, setError] = useState('')
@@ -76,6 +77,7 @@ export default function Camera({ onClose, onCapture }) {
         return () => {
 
             active = false
+            captureRef.current = null
 
             streamRef.current?.getTracks().forEach(track => {
                 track.stop()
@@ -92,7 +94,7 @@ export default function Camera({ onClose, onCapture }) {
 
         const video = videoRef.current
 
-        if (!video?.videoWidth) return
+        if (!video?.videoWidth || !streamRef.current || captureRef.current) return
 
         const canvas = document.createElement('canvas')
 
@@ -119,9 +121,13 @@ export default function Camera({ onClose, onCapture }) {
             canvas.height
         )
 
+        const captureToken = {}
+        captureRef.current = captureToken
         canvas.toBlob(blob => {
+            if (captureRef.current !== captureToken) return
 
             if (!blob) {
+                captureRef.current = null
                 setError('Could not save the photo. Try again or attach a photo using Image.')
                 return
             }
@@ -152,7 +158,10 @@ export default function Camera({ onClose, onCapture }) {
                     </h2>
 
                     <button
-                        onClick={onClose}
+                        onClick={() => {
+                            captureRef.current = null
+                            onClose()
+                        }}
                         aria-label='Close camera'
                         className='text-2xl cursor-pointer'
                     >

@@ -7,7 +7,8 @@ export default function ChatArea({
     conversation,
     loading,
     status,
-    error
+    error,
+    onAction
 }) {
 
     const conversationRef = useRef(null)
@@ -37,6 +38,7 @@ export default function ChatArea({
                         conversation={conversation}
                         loading={loading}
                         status={status}
+                        onAction={onAction}
                     />
 
                 ) : (

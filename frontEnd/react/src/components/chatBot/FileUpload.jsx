@@ -1,7 +1,7 @@
 import { useRef } from 'react'
-import { CiImageOn } from 'react-icons/ci'
+import { MdAttachFile } from 'react-icons/md'
 
-export default function ImageUpload({
+export default function FileUpload({
     onSelect,
     disabled
 }) {
@@ -14,7 +14,7 @@ export default function ImageUpload({
             <input
                 ref={fileRef}
                 type='file'
-                accept='image/jpeg,image/png,image/webp'
+                accept='.jpg,.jpeg,.png,.webp,.pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.tsv,.json'
                 multiple
                 hidden
                 disabled={disabled}
@@ -31,14 +31,15 @@ export default function ImageUpload({
                 type='button'
                 disabled={disabled}
                 onClick={() => fileRef.current?.click()}
-                title='Upload image'
+                title='Attach files'
+                aria-label='Attach files'
                 className='hover:bg-subtext/20 p-2 rounded flex items-center gap-1 cursor-pointer disabled:opacity-40'
             >
 
-                <CiImageOn className='text-xl' />
+                <MdAttachFile className='text-xl' />
 
                 <span className='hidden sm:inline'>
-                    Image
+                    Attach
                 </span>
 
             </button>

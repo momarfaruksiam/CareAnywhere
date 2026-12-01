@@ -9,6 +9,18 @@ const voiceErrors = {
     network: 'Speech recognition service is unavailable.'
 }
 
+function abortRecognition(recognitionRef) {
+    const recognition = recognitionRef.current
+    recognitionRef.current = null
+    if (!recognition) return
+
+    recognition.onresult = null
+    recognition.onend = null
+    recognition.onerror = null
+    recognition.onstart = null
+    recognition.abort()
+}
+
 export default function Voice({
     onTranscript,
     onError,
@@ -21,57 +33,13 @@ export default function Voice({
     const recognitionRef = useRef(null)
 
 
-    const stopVoice = () => {
-
-        const recognition = recognitionRef.current
-
-        recognitionRef.current = null
-
-        if (recognition) {
-
-            recognition.onresult = null
-            recognition.onend = null
-            recognition.onerror = null
-            recognition.onstart = null
-
-            recognition.abort()
-
-        }
-
-        setListening(false)
-
-    }
-
-
     useEffect(() => {
-
-        if (disabled) stopVoice()
-
+        if (!disabled) return
+        abortRecognition(recognitionRef)
+        setListening(false)
     }, [disabled])
 
-
-    useEffect(() => {
-
-        return () => {
-
-            const recognition = recognitionRef.current
-
-            recognitionRef.current = null
-
-            if (recognition) {
-
-                recognition.onresult = null
-                recognition.onerror = null
-                recognition.onend = null
-                recognition.onstart = null
-
-                recognition.abort()
-
-            }
-
-        }
-
-    }, [])
+    useEffect(() => () => abortRecognition(recognitionRef), [])
 
 
     const toggleVoice = () => {

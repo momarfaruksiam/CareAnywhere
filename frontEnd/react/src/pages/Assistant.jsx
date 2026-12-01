@@ -1,19 +1,60 @@
-import { useState, useRef, useEffect } from 'react'
+import { lazy, Suspense, useState, useRef, useEffect } from 'react'
 
 import ChatArea from '../components/chatBot/ChatArea'
 import ChatInput from '../components/chatBot/ChatInput'
 import ChatHistory from '../components/chatBot/ChatHistory'
+import { facilityTypes, findNearbyHealthcare, validCoordinates } from '../components/nearbyHealthCares/findNearbyHealthcare'
+
+const LocationPicker = lazy(() => import('../components/nearbyHealthCares/LocationPicker'))
 
 const HISTORY_KEY = 'careanywhere-chat-history'
 
-const MAX_IMAGES = 4
-const MAX_IMAGE_SIZE = 5 * 1024 * 1024
+const MAX_ATTACHMENTS = 4
+const MAX_ATTACHMENT_SIZE = 5 * 1024 * 1024
 
 const IMAGE_TYPES = [
     'image/jpeg',
     'image/png',
     'image/webp'
 ]
+
+const IMAGE_EXTENSIONS = {
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    webp: 'image/webp'
+}
+const DOCUMENT_EXTENSIONS = new Set(['pdf', 'docx', 'xlsx', 'pptx', 'txt', 'md', 'csv', 'tsv', 'json'])
+
+function requestConversation(conversation) {
+    let remainingAttachments = MAX_ATTACHMENTS
+    return conversation.slice(-20).reverse().map(message => ({
+        ...message,
+        content: message.content.map(block => {
+            if (block.type === 'map' && block.data?.source === 'nearby-healthcare') {
+                return { type: 'text', data: '[Location map omitted from this request]' }
+            }
+            if (message.role !== 'user' || !['image', 'file'].includes(block.type) ||
+                typeof block.data?.src !== 'string' || !block.data.src.startsWith('data:')) return block
+            if (remainingAttachments > 0) {
+                remainingAttachments--
+                return block
+            }
+            return { type: 'text', data: '[Earlier attachment omitted from this request]' }
+        })
+    })).reverse()
+}
+
+function createId() {
+    if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+
+    // randomUUID requires HTTPS, but getRandomValues also works on LAN HTTP.
+    const bytes = crypto.getRandomValues(new Uint8Array(16))
+    bytes[6] = (bytes[6] & 0x0f) | 0x40
+    bytes[8] = (bytes[8] & 0x3f) | 0x80
+    const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+    return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
+}
 
 async function* readChatEvents(response) {
     const reader = response.body.getReader()
@@ -44,7 +85,7 @@ async function* readChatEvents(response) {
             if (done) return
         }
     } finally {
-        await reader.cancel().catch(() => {})
+        await reader.cancel().catch(() => { })
         reader.releaseLock()
     }
 }
@@ -57,6 +98,7 @@ export default function Assistant() {
     const [loading, setLoading] = useState(false)
     const [status, setStatus] = useState('')
     const [error, setError] = useState('')
+    const [locationRequest, setLocationRequest] = useState(null)
 
     const [attachments, setAttachments] = useState([])
 
@@ -71,7 +113,17 @@ export default function Assistant() {
                 sessionStorage.getItem(HISTORY_KEY) || '[]'
             )
 
-            return Array.isArray(saved) ? saved : []
+            if (!Array.isArray(saved)) return []
+            return saved.filter(history => (
+                typeof history?.id === 'string' &&
+                typeof history.title === 'string' &&
+                Array.isArray(history.conversation) &&
+                history.conversation.every(item => (
+                    ['assistant', 'user'].includes(item?.role) &&
+                    Array.isArray(item.content) &&
+                    item.content.every(block => typeof block?.type === 'string')
+                ))
+            ))
 
         } catch {
 
@@ -86,7 +138,6 @@ export default function Assistant() {
     const attachmentRef = useRef([])
 
 
-    // Save history in browser session
     useEffect(() => {
 
         try {
@@ -105,7 +156,6 @@ export default function Assistant() {
     }, [histories])
 
 
-    // Cleanup
     useEffect(() => {
 
         return () => {
@@ -114,16 +164,15 @@ export default function Assistant() {
             abortRef.current = null
             controller?.abort()
 
-            attachmentRef.current.forEach(item =>
-                URL.revokeObjectURL(item.preview)
-            )
+            attachmentRef.current.forEach(item => {
+                if (item.preview) URL.revokeObjectURL(item.preview)
+            })
 
         }
 
     }, [])
 
 
-    // Update attachments
     const updateAttachments = items => {
 
         attachmentRef.current = items
@@ -133,7 +182,6 @@ export default function Assistant() {
     }
 
 
-    // Add attachments
     const addAttachments = files => {
 
         if (abortRef.current) return
@@ -144,34 +192,35 @@ export default function Assistant() {
 
         for (const file of files) {
 
-            if (updated.length >= MAX_IMAGES) {
+            if (updated.length >= MAX_ATTACHMENTS) {
 
-                setError('Maximum 4 images allowed.')
+                setError(`You can attach up to ${MAX_ATTACHMENTS} files.`)
 
                 break
 
             }
 
-            if (!IMAGE_TYPES.includes(file.type)) {
+            if (file.size > MAX_ATTACHMENT_SIZE) {
 
-                setError('Only JPEG, PNG and WebP are supported.')
+                setError('Each attachment must be 5 MB or smaller.')
 
                 continue
 
             }
 
-            if (file.size > MAX_IMAGE_SIZE) {
-
-                setError('Each image must not exceed 5 MB.')
-
+            const extension = /\.([a-z0-9]+)$/i.exec(file.name)?.[1].toLowerCase()
+            const imageType = IMAGE_TYPES.includes(file.type) ? file.type
+                : Object.hasOwn(IMAGE_EXTENSIONS, extension) ? IMAGE_EXTENSIONS[extension] : null
+            if (!file.size || (!imageType && !DOCUMENT_EXTENSIONS.has(extension))) {
+                setError('Choose a nonempty JPEG, PNG, WebP, PDF, DOCX, XLSX, PPTX, TXT, MD, CSV, TSV, or JSON file.')
                 continue
-
             }
 
             updated.push({
-                id: crypto.randomUUID(),
+                id: createId(),
                 file,
-                preview: URL.createObjectURL(file)
+                imageType,
+                preview: imageType ? URL.createObjectURL(file) : null
             })
 
         }
@@ -181,7 +230,6 @@ export default function Assistant() {
     }
 
 
-    // Remove attachment
     const removeAttachment = id => {
 
         if (abortRef.current) return
@@ -190,7 +238,7 @@ export default function Assistant() {
             item => item.id === id
         )
 
-        if (attachment) {
+        if (attachment?.preview) {
 
             URL.revokeObjectURL(attachment.preview)
 
@@ -203,19 +251,18 @@ export default function Assistant() {
     }
 
 
-    // Clear attachments
     const clearAttachments = () => {
 
-        attachmentRef.current.forEach(item =>
-            URL.revokeObjectURL(item.preview)
-        )
+        attachmentRef.current.forEach(item => {
+            if (item.preview) URL.revokeObjectURL(item.preview)
+        })
 
         updateAttachments([])
 
     }
 
 
-    // Convert image to Base64
+    // Convert an attachment to a data URL for the chat JSON payload
     const fileToBase64 = file => {
 
         return new Promise((resolve, reject) => {
@@ -225,7 +272,7 @@ export default function Assistant() {
             reader.onload = () => resolve(reader.result)
 
             reader.onerror = () => reject(
-                new Error('Unable to read image.')
+                new Error(`Unable to read ${file.name}.`)
             )
 
             reader.readAsDataURL(file)
@@ -235,33 +282,36 @@ export default function Assistant() {
     }
 
 
-    // Save conversation
     const saveHistory = (id, messages) => {
 
-        const firstMessage = messages.find(
-            item => item.role === 'user'
-        )
-
-        const title = firstMessage?.content.find(
-            item => item.type === 'text'
-        )?.data || 'Image conversation'
+        const firstUserMessage = messages.find(item => item.role === 'user')
+        const firstText = firstUserMessage?.content.find(item => item.type === 'text')
+        const title = firstText?.data
+            || firstUserMessage?.content.find(item => item.type === 'file')?.data?.name
+            || 'Attachment conversation'
 
 
+        // Keep attachment bytes out of browser history.
         const safeMessages = messages.map(item => ({
 
             ...item,
 
             content: item.content.map(content => {
+                if (content.type === 'map' && content.data?.source === 'nearby-healthcare') {
+                    return { type: 'text', data: '[Location map was not saved]' }
+                }
 
                 if (
-                    content.type === 'image' &&
+                    (content.type === 'image' || content.type === 'file') &&
                     typeof content.data?.src === 'string' &&
                     content.data.src.startsWith('data:')
                 ) {
 
                     return {
                         type: 'text',
-                        data: '[Image attachment not stored]'
+                        data: content.type === 'file'
+                            ? `[Attachment not stored: ${content.data.name || 'file'}]`
+                            : '[Image attachment not stored]'
                     }
 
                 }
@@ -289,7 +339,6 @@ export default function Assistant() {
     }
 
 
-    // New conversation
     const newChat = () => {
 
         if (abortRef.current) return
@@ -306,7 +355,6 @@ export default function Assistant() {
     }
 
 
-    // Select history
     const selectHistory = id => {
 
         if (abortRef.current) return
@@ -327,7 +375,6 @@ export default function Assistant() {
     }
 
 
-    // Delete history
     const deleteHistory = id => {
 
         if (abortRef.current) return
@@ -345,8 +392,11 @@ export default function Assistant() {
         const text = message.trim()
         if (abortRef.current || (!text && !attachmentRef.current.length)) return
 
-        const serverUrl = import.meta.env.VITE_SERVER_URL?.trim().replace(/\/+$/, '')
-        if (!serverUrl) {
+        const isDevelopment = import.meta.env.DEV
+        const serverUrl = isDevelopment
+            ? ''
+            : import.meta.env.VITE_SERVER_URL?.trim().replace(/\/+$/, '')
+        if (!isDevelopment && !serverUrl) {
             setError('Set VITE_SERVER_URL to the backend URL to send Assistant messages.')
             return
         }
@@ -364,31 +414,32 @@ export default function Assistant() {
         let previousWasDelta = false
 
         try {
-            chatId = activeId || crypto.randomUUID()
-            const assistantId = crypto.randomUUID()
+            chatId = activeId || createId()
+            const assistantId = createId()
             const content = text ? [{ type: 'text', data: text }] : []
 
-            for (const attachment of attachmentRef.current) {
-                const src = await fileToBase64(attachment.file)
+            for (const { file, imageType } of attachmentRef.current) {
+                const mimeType = imageType || file.type || 'application/octet-stream'
+                const src = await fileToBase64(file)
                 controller.signal.throwIfAborted()
-                content.push({
-                    type: 'image',
-                    data: { src, alt: attachment.file.name, mimeType: attachment.file.type }
-                })
+                const attachment = imageType
+                    ? { type: 'image', data: { src: src.replace(/^data:[^,]*,/, `data:${imageType};base64,`), alt: file.name, mimeType } }
+                    : { type: 'file', data: { src, name: file.name, mimeType, size: file.size } }
+                content.push(attachment)
             }
 
-            const history = [...conversation, { id: crypto.randomUUID(), role: 'user', content }]
+            const history = [...conversation, { id: createId(), role: 'user', content }]
             pendingConversation = history
             setConversation(history)
             setStatus('Connecting...')
 
             let response
             try {
-                response = await fetch(`${serverUrl}/assistant/chat`, {
+                response = await fetch(`${serverUrl}/api/v1/assistant/chat`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
                     credentials: 'include',
-                    body: JSON.stringify({ conversationId: chatId, conversation: history }),
+                    body: JSON.stringify({ conversationId: chatId, conversation: requestConversation(history) }),
                     signal: controller.signal
                 })
             } catch {
@@ -398,7 +449,15 @@ export default function Assistant() {
 
             if (response.status === 404) {
                 await response.body?.cancel()
-                throw new Error('The configured server does not provide POST /assistant/chat.')
+                throw new Error('The configured server does not provide POST /api/v1/assistant/chat.')
+            }
+            if (isDevelopment && response.status === 502) {
+                await response.body?.cancel()
+                throw new Error('Could not reach the local Assistant server. Start Node on port 5000 and try again.')
+            }
+            if (response.status === 413) {
+                await response.body?.cancel()
+                throw new Error('The conversation exceeds the server upload limit. Try a smaller file or start a new chat.')
             }
             if (!response.ok) {
                 const data = await response.json().catch(() => null)
@@ -426,9 +485,10 @@ export default function Assistant() {
                     continue
                 }
                 if (type === 'delta' && typeof data === 'string' && data) {
-                    reply = previousWasDelta
-                        ? [...reply.slice(0, -1), { type: 'markdown', data: reply.at(-1).data + data }]
-                        : [...reply, { type: 'markdown', data }]
+                    // Merge consecutive deltas without modifying earlier state snapshots.
+                    const markdown = previousWasDelta ? reply.at(-1).data + data : data
+                    const previousBlocks = previousWasDelta ? reply.slice(0, -1) : reply
+                    reply = [...previousBlocks, { type: 'markdown', data: markdown }]
                     previousWasDelta = true
                 } else if (type === 'component' && typeof data?.type === 'string') {
                     reply = [...reply, data]
@@ -470,6 +530,100 @@ export default function Assistant() {
 
     }
 
+    async function showNearbyHealthcare(request, selectedPosition) {
+        const { action, category, radiusKm } = request
+        if (action !== 'nearby_healthcares' || abortRef.current) return
+        if (!['location', 'all', ...facilityTypes].includes(category) ||
+            !Number.isInteger(radiusKm) || radiusKm < 1 || radiusKm > 10) return
+
+        if (!selectedPosition && (!window.isSecureContext || !navigator.geolocation)) {
+            setError('')
+            setLocationRequest(request)
+            return
+        }
+
+        const controller = new AbortController()
+        abortRef.current = controller
+        setLoading(true)
+        setError('')
+        setStatus(selectedPosition ? 'Preparing the map...' : 'Getting your location...')
+
+        let mapConversation
+        try {
+            const coords = selectedPosition || await new Promise((resolve, reject) => {
+                controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true })
+                navigator.geolocation.getCurrentPosition(
+                    ({ coords: position }) => resolve({ lat: position.latitude, lng: position.longitude }),
+                    reject,
+                    { timeout: 15000, maximumAge: 60000 }
+                )
+            })
+            controller.signal.throwIfAborted()
+            if (!validCoordinates(coords.lat, coords.lng)) throw new Error('Your browser returned an invalid location.')
+
+            const locationLabel = selectedPosition ? 'Selected location' : 'Your location'
+            const points = [{ ...coords, title: locationLabel, origin: true }]
+            const mapId = createId()
+            function showMap(summary, mapPoints) {
+                mapConversation = [...conversation, {
+                    id: mapId,
+                    role: 'assistant',
+                    content: [
+                        { type: 'text', data: summary },
+                        { type: 'map', data: { source: 'nearby-healthcare', points: mapPoints } }
+                    ]
+                }]
+                setConversation(mapConversation)
+            }
+
+            let summary = `${locationLabel} is marked on the map.`
+            if (category !== 'location') {
+                showMap(summary, points)
+                setStatus('Looking up nearby healthcare...')
+                try {
+                    let searchedRadius = radiusKm
+                    let places = await findNearbyHealthcare(coords, searchedRadius * 1000, controller.signal, category)
+                    if (!places.length && request.expandIfEmpty && category === 'clinic' && searchedRadius === 1) {
+                        searchedRadius = 3
+                        setStatus('No clinics within 1 km. Searching within 3 km...')
+                        places = await findNearbyHealthcare(coords, searchedRadius * 1000, controller.signal, category)
+                    }
+                    const visiblePlaces = places.slice(0, 12)
+                    const facilityPoints = visiblePlaces.map(({ lat, lng, name }) => ({ lat, lng, title: name }))
+                    summary = places.length
+                        ? `Showing ${visiblePlaces.length} of ${places.length} mapped facilities within the ${searchedRadius} km search area.`
+                        : `No matching facilities were found in the ${searchedRadius} km search area. ${locationLabel} is marked on the map.`
+                    controller.signal.throwIfAborted()
+                    showMap(summary, [...points, ...facilityPoints])
+                } catch {
+                    controller.signal.throwIfAborted()
+                    showMap(`${locationLabel} is marked on the map. The facility lookup is unavailable right now.`, points)
+                }
+            } else {
+                showMap(summary, points)
+            }
+            controller.signal.throwIfAborted()
+        } catch (failure) {
+            if (!controller.signal.aborted) {
+                if (!selectedPosition) {
+                    setError(failure.code === 1
+                        ? 'Location access was denied. Choose a point on the map instead.'
+                        : 'Could not get your location. Choose a point on the map instead.')
+                    setLocationRequest(request)
+                } else {
+                    setError('Could not show the selected location. Please try again.')
+                }
+            }
+        } finally {
+            if (abortRef.current === controller) {
+                if (activeId && mapConversation) saveHistory(activeId, mapConversation)
+                abortRef.current = null
+                setLoading(false)
+                setStatus('')
+            }
+        }
+    }
+
 
     return (
         <main className='flex flex-col flex-1 min-h-0 overflow-hidden px-2'>
@@ -479,6 +633,7 @@ export default function Assistant() {
                 loading={loading}
                 status={status}
                 error={error}
+                onAction={showNearbyHealthcare}
             />
 
 
@@ -493,9 +648,21 @@ export default function Assistant() {
                 stopGeneration={stopGeneration}
                 setError={setError}
                 setOpenHistory={setOpenHistory}
+                onFindClinics={() => void showNearbyHealthcare({ action: 'nearby_healthcares', category: 'clinic', radiusKm: 1, expandIfEmpty: true })}
                 activeId={activeId}
             />
 
+            {locationRequest && (
+                <Suspense fallback={<p role='status' className='p-2 text-sm text-subtext'>Loading the location picker...</p>}>
+                    <LocationPicker
+                        onClose={() => setLocationRequest(null)}
+                        onConfirm={position => {
+                            setLocationRequest(null)
+                            void showNearbyHealthcare(locationRequest, position)
+                        }}
+                    />
+                </Suspense>
+            )}
 
             {openHistory && (
 

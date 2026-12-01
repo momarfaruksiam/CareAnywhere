@@ -52,9 +52,13 @@ export default function ChatBot({ conversation, status, loading, onAction }) {
                                 if (typeof item?.type !== 'string' || !Object.hasOwn(components, item.type)) return null
                                 const Component = components[item.type]
 
+                                if (item.type === 'image' && msg.role === 'user') {
+                                    return <Image key={blockIndex} data={item.data} attachment />
+                                }
+
                                 return (
                                     <Suspense key={blockIndex} fallback={<p className='text-sm text-subtext'>Loading response content…</p>}>
-                                        <Component data={item.data} onAction={onAction} />
+                                        <Component data={item.data} onAction={loading ? undefined : onAction} />
                                     </Suspense>
                                 )
                             })}
