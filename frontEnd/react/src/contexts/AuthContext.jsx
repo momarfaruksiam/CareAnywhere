@@ -3,6 +3,9 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 const AuthContext = createContext(null)
 
 export async function apiRequest(path, options = {}) {
+    if (!navigator.onLine) {
+        throw new Error('You’re offline. Connect to the internet to use this feature.')
+    }
     const origin = import.meta.env.DEV ? '' : import.meta.env.VITE_SERVER_URL?.trim().replace(/\/+$/, '')
     if (!import.meta.env.DEV && !origin) {
         throw new Error('Set VITE_SERVER_URL to the backend URL.')
@@ -28,7 +31,7 @@ export async function readApiResponse(response) {
 
 export function AuthProvider({ children }) {
     const [user, setUser] = useState(null)
-    const [loading, setLoading] = useState(true)
+    const [loading, setLoading] = useState(() => navigator.onLine)
     const [error, setError] = useState('')
     const endSession = useCallback(userId => {
         setUser(current => current?.id === userId ? null : current)
@@ -36,16 +39,30 @@ export function AuthProvider({ children }) {
 
     useEffect(() => {
         const controller = new AbortController()
-        apiRequest('/auth/user', { signal: controller.signal })
-            .then(readApiResponse)
-            .then(setUser)
-            .catch(error => {
-                if (!controller.signal.aborted && error.status !== 401) setError('Could not restore your session.')
-            })
-            .finally(() => {
-                if (!controller.signal.aborted) setLoading(false)
-            })
-        return () => controller.abort()
+        function restoreSession() {
+            apiRequest('/auth/user', { signal: controller.signal })
+                .then(readApiResponse)
+                .then(user => {
+                    if (!controller.signal.aborted) {
+                        setUser(user)
+                        setError('')
+                    }
+                })
+                .catch(error => {
+                    if (!controller.signal.aborted && navigator.onLine && error.status !== 401) {
+                        setError('Could not restore your session.')
+                    }
+                })
+                .finally(() => {
+                    if (!controller.signal.aborted) setLoading(false)
+                })
+        }
+        if (navigator.onLine) restoreSession()
+        else window.addEventListener('online', restoreSession, { once: true })
+        return () => {
+            controller.abort()
+            window.removeEventListener('online', restoreSession)
+        }
     }, [])
 
     const value = useMemo(() => {
