@@ -16,7 +16,7 @@ Node searches the local index and sends up to three matching excerpts to OpenAI 
 
 - Build from `frontEnd/react` with `npm run build`. Serve the generated `dist` directory.
 - Set `VITE_SERVER_URL` before building to the public HTTPS origin of the Node backend. Keep provider credentials in the Node environment.
-- Set Node's `CLIENT_URL` to the frontend origin, including the scheme and without a trailing slash.
+- The Node backend allows `https://careanywhere.netlify.app` by default. For an additional frontend domain, set `CLIENT_URL` on the Node host to that frontend's HTTPS origin.
 - Configure the frontend host to serve `index.html` for client-side routes such as `/nearby-healthcares`. On Netlify, the SPA rewrite has source `/*`, destination `/index.html`, and status `200`.
 - Use HTTPS for both services. The Assistant is available to guests, and Node applies a per-IP rate limit. If you deploy behind a reverse proxy, verify how the host forwards client IPs and configure trusted proxies for that deployment.
 
