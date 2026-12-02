@@ -1,7 +1,7 @@
-const { readFile } = require('node:fs/promises')
-const { dirname, join, sep } = require('node:path')
-const { pathToFileURL } = require('node:url')
+const { readFile, readdir, stat } = require('node:fs/promises')
+const { dirname, join } = require('node:path')
 
+const booksFolder = join(__dirname, 'books')
 const whoGuidelineUrl = 'https://iris.who.int/server/api/core/bitstreams/f062769d-f075-4a00-87af-0a2106e0bd04/content'
 
 function getPassages(items, page) {
@@ -39,7 +39,7 @@ function getPassages(items, page) {
 async function extractPassages(data) {
     const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
     const pdfjsFolder = dirname(require.resolve('pdfjs-dist/package.json'))
-    const standardFontDataUrl = pathToFileURL(join(pdfjsFolder, 'standard_fonts') + sep).href
+    const standardFontDataUrl = join(pdfjsFolder, 'standard_fonts').replaceAll('\\', '/') + '/'
     const task = getDocument({ data, standardFontDataUrl })
 
     try {
@@ -68,7 +68,9 @@ const stopWords = new Set([
     'who', 'why', 'will', 'with', 'would', 'you', 'your'
 ])
 
-let indexPromise
+const localBooks = new Map()
+let localIndex
+let refreshPromise
 
 function terms(text) {
     const words = text.toLowerCase().match(/[a-z0-9]{3,}/g) || []
@@ -116,31 +118,71 @@ function searchIndex(book, queryTerms) {
     const matches = []
     const pages = new Set()
     for (const [passage] of ranked) {
-        if (pages.has(passage.page)) continue
-        pages.add(passage.page)
-        const { page, startLine, endLine, text } = passage
-        matches.push({ page, startLine, endLine, text })
+        const { sourceFile, page, startLine, endLine, text } = passage
+        const pageKey = `${sourceFile ?? ''}:${page}`
+        if (pages.has(pageKey)) continue
+        pages.add(pageKey)
+        const match = { page, startLine, endLine, text }
+        if (sourceFile) match.sourceFile = sourceFile
+        matches.push(match)
         if (matches.length === 3) break
     }
 
     return { available: true, passages: matches }
 }
 
-async function loadMedicalBook() {
-    const data = new Uint8Array(await readFile(join(__dirname, 'Medical_book.pdf')))
-    return buildIndex(await extractPassages(data))
+async function refreshLocalIndex() {
+    const entries = await readdir(booksFolder, { withFileTypes: true })
+    const filenames = entries.filter(entry => entry.isFile() && /\.pdf$/i.test(entry.name))
+        .map(entry => entry.name).sort()
+    let changed = false
+
+    for (const name of localBooks.keys()) {
+        if (!filenames.includes(name)) {
+            localBooks.delete(name)
+            changed = true
+        }
+    }
+
+    for (const name of filenames) {
+        const path = join(booksFolder, name)
+        let version
+        try {
+            const { size, mtimeMs, ctimeMs } = await stat(path)
+            version = `${size}:${mtimeMs}:${ctimeMs}`
+            if (localBooks.get(name)?.version === version) continue
+
+            const data = new Uint8Array(await readFile(path))
+            const passages = await extractPassages(data)
+            for (const passage of passages) passage.sourceFile = name
+            localBooks.set(name, { version, passages })
+        } catch (error) {
+            console.warn(`Could not prepare ${name}:`, error.message)
+            if (version) localBooks.set(name, { version, passages: [] })
+            else localBooks.delete(name)
+        }
+        changed = true
+    }
+
+    if (changed) {
+        const passages = filenames.flatMap(name => localBooks.get(name)?.passages ?? [])
+        localIndex = passages.length ? buildIndex(passages) : null
+    }
+    return localIndex
 }
 
 async function searchMedicalBook(query) {
     const queryTerms = new Set(terms(query).slice(0, 40))
     if (!queryTerms.size) return { available: true, passages: [] }
 
-    // Share one index build across concurrent chat requests.
-    indexPromise ??= loadMedicalBook().catch(error => {
-        console.warn('Could not prepare Medical_book.pdf:', error.message)
-        return null
-    })
-    const book = await indexPromise
+    // Share one folder scan across concurrent requests and reuse unchanged PDFs.
+    refreshPromise ??= refreshLocalIndex()
+        .catch(error => {
+            console.warn('Could not scan local reference PDFs:', error.message)
+            return null
+        })
+        .finally(() => { refreshPromise = null })
+    const book = await refreshPromise
     if (!book) return { available: false, passages: [] }
     return searchIndex(book, queryTerms)
 }

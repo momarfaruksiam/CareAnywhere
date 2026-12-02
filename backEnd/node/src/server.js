@@ -14,6 +14,7 @@ const app = express()
 // Allowed origins
 const allowedOrigins = [
     'http://localhost:5173',
+    'http://192.168.0.100:5173',
     'https://careanywhere.netlify.app',
     process.env.CLIENT_URL?.trim().replace(/\/+$/, '')
 ].filter(Boolean)

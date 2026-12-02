@@ -4,17 +4,16 @@ const AuthContext = createContext(null)
 
 export async function apiRequest(path, options = {}) {
     const origin = import.meta.env.DEV ? '' : import.meta.env.VITE_SERVER_URL?.trim().replace(/\/+$/, '')
-    if (origin === undefined || (!import.meta.env.DEV && !origin)) {
+    if (!import.meta.env.DEV && !origin) {
         throw new Error('Set VITE_SERVER_URL to the backend URL.')
     }
     const { body, headers, credentials = 'include', ...request } = options
-    const response = await fetch(`${origin}/api/v1${path}`, {
+    return fetch(`${origin}/api/v1${path}`, {
         ...request,
         credentials,
         headers: body === undefined ? headers : { 'Content-Type': 'application/json', ...headers },
         body: body === undefined ? undefined : JSON.stringify(body)
     })
-    return response
 }
 
 export async function readApiResponse(response) {

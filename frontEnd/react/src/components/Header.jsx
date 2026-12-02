@@ -1,5 +1,6 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { FaRegUser } from 'react-icons/fa'
 import { useAuth } from '../contexts/AuthContext'
 import { useChat } from '../contexts/ChatContext'
 
@@ -8,11 +9,26 @@ export default function Header() {
     const { user, signOut } = useAuth()
     const { createChat, sending } = useChat()
     const [error, setError] = useState('')
+    const [accountOpen, setAccountOpen] = useState(false)
+    const accountRef = useRef(null)
+    const accountButton = useRef(null)
     const isAssistantPage = useLocation().pathname === '/'
+
+    useEffect(() => {
+        if (!accountOpen) return
+
+        function closeOutside(event) {
+            if (!accountRef.current?.contains(event.target)) setAccountOpen(false)
+        }
+
+        document.addEventListener('pointerdown', closeOutside)
+        return () => document.removeEventListener('pointerdown', closeOutside)
+    }, [accountOpen])
 
     async function leaveAccount() {
         try {
             await signOut()
+            setAccountOpen(false)
             navigate('/', { replace: true })
         } catch (error) {
             setError(error.message)
@@ -61,17 +77,41 @@ export default function Header() {
                                 + New Chats
                             </button>
                         </li>
-                        {user ? (
-                            <li className='flex items-center gap-2'>
-                                <span className='max-w-24 truncate' title={user.email}>{user.name}</span>
-                                <button onClick={leaveAccount} className='rounded p-2 hover:bg-border/50'>Sign out</button>
-                            </li>
-                        ) : (
-                            <>
-                                <li><Link to='/sign-in' className='block rounded p-2 hover:bg-border/50'>Sign In</Link></li>
-                                <li><Link to='/sign-up' className='block rounded p-2 hover:bg-border/50'>Sign Up</Link></li>
-                            </>
-                        )}
+                        <li ref={accountRef} className='relative' onKeyDown={event => {
+                            if (event.key === 'Escape' && accountOpen) {
+                                setAccountOpen(false)
+                                accountButton.current?.focus()
+                            }
+                        }}>
+                            <button
+                                ref={accountButton}
+                                type='button'
+                                aria-label='Account'
+                                aria-expanded={accountOpen}
+                                aria-controls='header-account-options'
+                                onClick={() => setAccountOpen(open => !open)}
+                                className='rounded p-2 text-base text-subtext hover:bg-border/50 focus-visible:outline-2 focus-visible:outline-main'
+                            >
+                                <FaRegUser aria-hidden='true' />
+                            </button>
+                            <div
+                                id='header-account-options'
+                                hidden={!accountOpen}
+                                className='absolute right-0 z-50 mt-2 w-44 rounded-lg border border-border bg-card p-1 shadow-lg'
+                            >
+                                {user ? (
+                                    <>
+                                        <p className='truncate px-3 py-2' title={user.email}>{user.name}</p>
+                                        <button type='button' onClick={leaveAccount} className='w-full rounded px-3 py-2 text-left hover:bg-border/50'>Sign out</button>
+                                    </>
+                                ) : (
+                                    <>
+                                        <Link to='/sign-in' onClick={() => setAccountOpen(false)} className='block rounded px-3 py-2 hover:bg-border/50'>Sign In</Link>
+                                        <Link to='/sign-up' onClick={() => setAccountOpen(false)} className='block rounded px-3 py-2 hover:bg-border/50'>Sign Up</Link>
+                                    </>
+                                )}
+                            </div>
+                        </li>
                     </ul>
                 </div>
             </div>

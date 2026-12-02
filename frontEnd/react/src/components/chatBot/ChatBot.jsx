@@ -21,7 +21,11 @@ import Timeline from './responses/Timeline'
 import Video from './responses/Video'
 
 const Chart = lazy(() => import('./responses/Chart'))
-const LocationMap = lazy(() => import('./responses/Map'))
+const LocationMap = lazy(() => import('./responses/Map').catch(() => ({
+    default: function MapUnavailable() {
+        return <p role='status' className='text-subtext'>The map couldn’t load. Refresh the page to try again.</p>
+    }
+})))
 
 const components = {
     accordion: Accordion, alert: Alert, audio: Audio, button: Button, card: Card,

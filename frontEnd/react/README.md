@@ -8,11 +8,11 @@ In a second terminal, run `npm ci` and `npm run dev` in `frontEnd/react`. Vite f
 
 Guests can chat and switch between temporary conversations until they refresh. Signed-in users' conversations and attachments are saved to their MongoDB account and can be opened, renamed, or deleted through Chat History.
 
-## Index the Assistant's reference book
+## Add PDF reference books
 
-Keep `Medical_book.pdf` in `backEnd/node/src/data`. Run the backend with Node.js 22.13 or later. The first book search after startup builds the index in memory. Restart the backend after replacing the PDF.
+Place text-based reference PDFs in `backEnd/node/src/data/books`. Use Node.js 22.13 or later. The backend discovers added, changed, and removed PDFs on the next book search and keeps the index in memory. The files need to be available to the backend on each deployment.
 
-Node searches the local index and sends up to three matching excerpts to OpenAI with the request. Book references show the PDF page and the passage's line range within the extracted text on that page. The reference is an older volume with limited topic coverage.
+Node sends up to three matching excerpts across the local PDFs to OpenAI. Book references display the filename, PDF page, and line range in the extracted text. Use PDFs you have permission to use for this purpose.
 
 ## Production setup
 

@@ -49,7 +49,7 @@ function AuthField({ name, label, type = 'text', autoComplete, error, hint, maxL
 }
 
 export default function SignIn({ registration = false }) {
-    const { loggedIn, loading, signIn, signUp } = useAuth()
+    const { loggedIn, signIn, signUp } = useAuth()
     const navigate = useNavigate()
     const submittingRef = useRef(false)
     const [submitting, setSubmitting] = useState(false)
@@ -103,7 +103,6 @@ export default function SignIn({ registration = false }) {
         }
     }
 
-    if (loading) return <p role='status' className='p-4 text-subtext'>Checking your session…</p>
     if (loggedIn) return <Navigate to='/' replace />
 
     return (

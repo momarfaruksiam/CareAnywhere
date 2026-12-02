@@ -11,6 +11,6 @@ const chatLimit = rateLimit({
     message: { error: 'Too many chat requests. Wait a minute and try again.' }
 })
 
-router.post('/chat', chatLimit, express.json({ limit: '32mb' }), optionalAuth, assistant)
+router.post('/chat', chatLimit, optionalAuth, assistant)
 
 module.exports = router

@@ -10,7 +10,6 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "axios": "^1.21.1",
     "dompurify": "^3.5.0",
     "katex": "^0.16.47",
     "leaflet": "^1.9.4",
@@ -20,7 +19,6 @@
     "react-leaflet": "^5.0.0",
     "react-markdown": "^10.1.0",
     "react-router-dom": "^7.18.7",
-    "react-toastify": "^11.2.0",
     "recharts": "^3.11.3",
     "rehype-katex": "^7.0.1",
     "remark-gfm": "^4.0.1",
