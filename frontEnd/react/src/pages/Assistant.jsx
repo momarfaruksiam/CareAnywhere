@@ -1,13 +1,15 @@
 import { lazy, Suspense, useState, useRef, useEffect } from 'react'
 
+import { useLocation } from 'react-router-dom'
+import { useAuth } from '../contexts/AuthContext'
+import { useChat } from '../contexts/ChatContext'
+
 import ChatArea from '../components/chatBot/ChatArea'
 import ChatInput from '../components/chatBot/ChatInput'
 import ChatHistory from '../components/chatBot/ChatHistory'
 import { facilityTypes, findNearbyHealthcare, validCoordinates } from '../components/nearbyHealthCares/findNearbyHealthcare'
 
 const LocationPicker = lazy(() => import('../components/nearbyHealthCares/LocationPicker'))
-
-const HISTORY_KEY = 'careanywhere-chat-history'
 
 const MAX_ATTACHMENTS = 4
 const MAX_ATTACHMENT_SIZE = 5 * 1024 * 1024
@@ -93,9 +95,15 @@ async function* readChatEvents(response) {
 
 export default function Assistant() {
 
-    const [conversation, setConversation] = useState([])
+    const { loggedIn, error: authError } = useAuth()
+    const { state } = useLocation()
+    const {
+        chats: histories, setChats: setHistories, messages: conversation, setMessages: setConversation,
+        activeChatId: activeId, setActiveChatId: setActiveId, sending: loading, setSending: setLoading,
+        loading: historyLoading, historyError, createChat, getChats, openChat, sendMessage: requestMessage,
+        renameChat, deleteChat
+    } = useChat()
     const [message, setMessage] = useState('')
-    const [loading, setLoading] = useState(false)
     const [status, setStatus] = useState('')
     const [error, setError] = useState('')
     const [locationRequest, setLocationRequest] = useState(null)
@@ -103,57 +111,12 @@ export default function Assistant() {
     const [attachments, setAttachments] = useState([])
 
     const [openHistory, setOpenHistory] = useState(false)
-    const [activeId, setActiveId] = useState(null)
-
-    const [histories, setHistories] = useState(() => {
-
-        try {
-
-            const saved = JSON.parse(
-                sessionStorage.getItem(HISTORY_KEY) || '[]'
-            )
-
-            if (!Array.isArray(saved)) return []
-            return saved.filter(history => (
-                typeof history?.id === 'string' &&
-                typeof history.title === 'string' &&
-                Array.isArray(history.conversation) &&
-                history.conversation.every(item => (
-                    ['assistant', 'user'].includes(item?.role) &&
-                    Array.isArray(item.content) &&
-                    item.content.every(block => typeof block?.type === 'string')
-                ))
-            ))
-
-        } catch {
-
-            return []
-
-        }
-
-    })
-
 
     const abortRef = useRef(null)
     const attachmentRef = useRef([])
+    const retryRef = useRef(null)
+    const historyRequestRef = useRef(null)
 
-
-    useEffect(() => {
-
-        try {
-
-            sessionStorage.setItem(
-                HISTORY_KEY,
-                JSON.stringify(histories)
-            )
-
-        } catch {
-
-            // Keep history in React state
-
-        }
-
-    }, [histories])
 
 
     useEffect(() => {
@@ -163,6 +126,8 @@ export default function Assistant() {
             const controller = abortRef.current
             abortRef.current = null
             controller?.abort()
+            if (controller) setLoading(false)
+            historyRequestRef.current?.abort()
 
             attachmentRef.current.forEach(item => {
                 if (item.preview) URL.revokeObjectURL(item.preview)
@@ -170,7 +135,7 @@ export default function Assistant() {
 
         }
 
-    }, [])
+    }, [setLoading])
 
 
     const updateAttachments = items => {
@@ -283,6 +248,7 @@ export default function Assistant() {
 
 
     const saveHistory = (id, messages) => {
+        if (loggedIn) return
 
         const firstUserMessage = messages.find(item => item.role === 'user')
         const firstText = firstUserMessage?.content.find(item => item.type === 'text')
@@ -343,9 +309,10 @@ export default function Assistant() {
 
         if (abortRef.current) return
 
-        setConversation([])
+        historyRequestRef.current?.abort()
+        createChat()
+        retryRef.current = null
         setMessage('')
-        setActiveId(null)
         setStatus('')
         setError('')
         setOpenHistory(false)
@@ -355,51 +322,53 @@ export default function Assistant() {
     }
 
 
-    const selectHistory = id => {
-
+    const selectHistory = async id => {
         if (abortRef.current) return
-
-        const history = histories.find(item => item.id === id)
-
-        if (!history) return
-
-        setConversation(history.conversation)
-        setActiveId(id)
-        setMessage('')
-        setError('')
-        setStatus('')
-        setOpenHistory(false)
-
-        clearAttachments()
-
+        historyRequestRef.current?.abort()
+        const controller = new AbortController()
+        historyRequestRef.current = controller
+        try {
+            await openChat(id, controller.signal)
+            if (controller.signal.aborted) return
+            retryRef.current = null
+            setMessage('')
+            setError('')
+            setStatus('')
+            setOpenHistory(false)
+            clearAttachments()
+        } catch (error) {
+            if (!controller.signal.aborted) setError(error.message)
+        } finally {
+            if (historyRequestRef.current === controller) historyRequestRef.current = null
+        }
     }
 
+    const deleteHistory = async id => {
+        if (abortRef.current || !window.confirm('Delete this conversation?')) return
+        historyRequestRef.current?.abort()
+        try {
+            await deleteChat(id)
+            if (activeId === id) newChat()
+        } catch (error) {
+            setError(error.message)
+        }
+    }
 
-    const deleteHistory = id => {
-
-        if (abortRef.current) return
-
-        setHistories(prev =>
-            prev.filter(item => item.id !== id)
-        )
-
-        if (activeId === id) newChat()
-
+    const renameHistory = async history => {
+        const title = window.prompt('Conversation title', history.title)?.trim()
+        if (!title || title === history.title) return
+        try {
+            await renameChat(history.id, title)
+        } catch (error) {
+            setError(error.message)
+        }
     }
 
 
     async function sendMessage() {
         const text = message.trim()
         if (abortRef.current || (!text && !attachmentRef.current.length)) return
-
-        const isDevelopment = import.meta.env.DEV
-        const serverUrl = isDevelopment
-            ? ''
-            : import.meta.env.VITE_SERVER_URL?.trim().replace(/\/+$/, '')
-        if (!isDevelopment && !serverUrl) {
-            setError('Set VITE_SERVER_URL to the backend URL to send Assistant messages.')
-            return
-        }
+        historyRequestRef.current?.abort()
 
         const controller = new AbortController()
         abortRef.current = controller
@@ -414,7 +383,12 @@ export default function Assistant() {
         let previousWasDelta = false
 
         try {
-            chatId = activeId || createId()
+            let pending = retryRef.current
+            if (!pending || pending.activeId !== activeId || pending.text !== text || pending.attachments !== attachmentRef.current) {
+                pending = { activeId, text, attachments: attachmentRef.current, chatId: activeId || createId(), messageId: createId() }
+                retryRef.current = pending
+            }
+            chatId = pending.chatId
             const assistantId = createId()
             const content = text ? [{ type: 'text', data: text }] : []
 
@@ -428,21 +402,22 @@ export default function Assistant() {
                 content.push(attachment)
             }
 
-            const history = [...conversation, { id: createId(), role: 'user', content }]
+            const history = [...conversation, { id: pending.messageId, role: 'user', content }]
             pendingConversation = history
             setConversation(history)
             setStatus('Connecting...')
 
             let response
             try {
-                response = await fetch(`${serverUrl}/api/v1/assistant/chat`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
-                    body: JSON.stringify({ conversationId: chatId, conversation: requestConversation(history) }),
-                    signal: controller.signal
-                })
+                response = await requestMessage({
+                    conversationId: chatId,
+                    messageId: pending.messageId,
+                    continueChat: Boolean(activeId),
+                    conversation: requestConversation(history)
+                }, controller.signal)
             } catch (error) {
                 controller.signal.throwIfAborted()
+                if (!(error instanceof TypeError)) throw error
                 console.error('Assistant connection error:', error)
 
                 throw new Error(
@@ -454,7 +429,7 @@ export default function Assistant() {
                 await response.body?.cancel()
                 throw new Error('The configured server does not provide POST /api/v1/assistant/chat.')
             }
-            if (isDevelopment && response.status === 502) {
+            if (import.meta.env.DEV && response.status === 502) {
                 await response.body?.cancel()
                 throw new Error('Could not reach the local Assistant server. Start Node on port 5000 and try again.')
             }
@@ -464,7 +439,7 @@ export default function Assistant() {
             }
             if (!response.ok) {
                 const data = await response.json().catch(() => null)
-                throw new Error(typeof data?.error === 'string' ? data.error : `The Assistant server returned HTTP ${response.status}.`)
+                throw new Error(data?.error || data?.message || `The Assistant server returned HTTP ${response.status}.`)
             }
 
             const contentType = response.headers.get('content-type')?.toLowerCase() || ''
@@ -511,13 +486,17 @@ export default function Assistant() {
             if (!controller.signal.aborted) setError(failure.message)
         } finally {
             if (abortRef.current === controller) {
-                if (pendingConversation && reply.length) {
+                if (pendingConversation && reply.length && (!loggedIn || receivedDone)) {
+                    retryRef.current = null
                     setActiveId(chatId)
                     setMessage('')
                     clearAttachments()
                     saveHistory(chatId, pendingConversation)
                 } else if (pendingConversation) {
                     setConversation(conversation)
+                }
+                if (loggedIn && pendingConversation && !controller.signal.aborted) {
+                    getChats().catch(error => setError(error.message))
                 }
 
                 abortRef.current = null
@@ -630,12 +609,16 @@ export default function Assistant() {
 
     return (
         <main className='flex flex-col flex-1 min-h-0 overflow-hidden px-2'>
+            {state?.accountMessage && <p role='status' className='px-2 text-sm text-main'>{state.accountMessage}</p>}
+            <p className='px-2 text-xs text-subtext'>
+                {loggedIn ? 'Your conversations and attachments are saved to your account.' : 'Sign in to save your conversations.'}
+            </p>
 
             <ChatArea
                 conversation={conversation}
                 loading={loading}
                 status={status}
-                error={error}
+                error={error || historyError || authError}
                 onAction={showNearbyHealthcare}
             />
 
@@ -674,9 +657,10 @@ export default function Assistant() {
                     activeId={activeId}
                     onSelect={selectHistory}
                     onDelete={deleteHistory}
+                    onRename={loggedIn ? renameHistory : undefined}
                     onNewChat={newChat}
                     onClose={() => setOpenHistory(false)}
-                    loading={loading}
+                    loading={loading || historyLoading}
                 />
 
             )}

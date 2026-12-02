@@ -1,11 +1,12 @@
 import { IoClose } from 'react-icons/io5'
-import { LuMessageSquare, LuPlus, LuTrash2 } from 'react-icons/lu'
+import { LuMessageSquare, LuPencil, LuPlus, LuTrash2 } from 'react-icons/lu'
 
 export default function ChatHistory({
     histories,
     activeId,
     onSelect,
     onDelete,
+    onRename,
     onNewChat,
     onClose,
     loading
@@ -88,6 +89,14 @@ export default function ChatHistory({
 
                             </button>
 
+                            {onRename && <button
+                                disabled={loading}
+                                onClick={() => onRename(history)}
+                                aria-label='Rename conversation'
+                                className='p-2 text-subtext hover:text-main disabled:opacity-40'
+                            >
+                                <LuPencil />
+                            </button>}
                             <button
                                 disabled={loading}
                                 onClick={() => onDelete(history.id)}
@@ -104,7 +113,7 @@ export default function ChatHistory({
                 </div>
 
                 <p className='text-xs text-subtext'>
-                    History is temporarily stored in this browser tab.
+                    {onRename ? 'Your conversations are saved to your account.' : 'Sign in to save your conversations.'}
                 </p>
 
             </aside>

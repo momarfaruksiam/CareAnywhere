@@ -1,0 +1,16 @@
+const router = require('express').Router()
+const authenticate = require('../middlewares/authenticate')
+const getChats = require('../controllers/chat/getChats')
+const getChat = require('../controllers/chat/getChat')
+const renameChat = require('../controllers/chat/renameChat')
+const deleteChat = require('../controllers/chat/deleteChat')
+router.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next() }, authenticate)
+router.param('chatId', (req, res, next, id) => {
+    if (/^[a-zA-Z0-9-]{1,80}$/.test(id)) return next()
+    return res.status(400).json({ success: false, message: 'Invalid conversation ID.' })
+})
+router.get('/', getChats)
+router.get('/:chatId', getChat)
+router.patch('/:chatId', renameChat)
+router.delete('/:chatId', deleteChat)
+module.exports = router

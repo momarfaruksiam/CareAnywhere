@@ -1,6 +1,7 @@
 const { Readable } = require('node:stream')
 const { createInterface } = require('node:readline')
 const searchMedicalBook = require('../../data/medicalBook')
+const { startTurn, finishTurn } = require('../chat/sendMessage')
 const { searchWhoGuideline, whoGuidelineUrl } = searchMedicalBook
 
 const instructions = [
@@ -178,7 +179,11 @@ function messageText(message) {
 }
 
 async function assistant(req, res) {
-    const conversation = req.body?.conversation
+    if (req.body?.saveToAccount === true && !req.user) {
+        return res.status(401).json({ error: 'Sign in again to save this conversation.' })
+    }
+
+    let conversation = req.body?.conversation
     const latest = Array.isArray(conversation) ? conversation.at(-1) : null
     if (latest?.role !== 'user' || !Array.isArray(latest.content)) {
         return res.status(400).json({ error: 'Send a conversation ending with a user message.' })
@@ -204,6 +209,44 @@ async function assistant(req, res) {
     const apiKey = process.env.OPENAI_API_KEY?.trim()
     if (!apiKey) {
         return res.status(503).json({ error: 'Set OPENAI_API_KEY in the Node backend environment to enable chat.' })
+    }
+
+    let turn
+    if (req.user) {
+        const { conversationId, messageId } = req.body
+        const validId = /^[a-zA-Z0-9-]{1,80}$/
+        if (typeof conversationId !== 'string' || typeof messageId !== 'string' ||
+            !validId.test(conversationId) || !validId.test(messageId)) {
+            return res.status(400).json({ error: 'A valid conversation and message ID are required.' })
+        }
+        const content = latest.content.flatMap(block => {
+            if (['text', 'markdown'].includes(block?.type) && typeof block.data === 'string') {
+                return [{ type: block.type, data: block.data.trim().slice(0, 40000) }]
+            }
+            if (!attachmentTypes.has(block?.type)) return []
+            const { src, name, alt, mimeType, size } = block.data
+            if (block.type === 'image') {
+                return [{ type: 'image', data: { src, alt: typeof alt === 'string' ? alt.slice(0, 255) : '', mimeType: detectImageType(src.split(',')[1]) } }]
+            }
+            return [{ type: 'file', data: {
+                src,
+                name: typeof name === 'string' ? name.slice(0, 255) : 'Attachment',
+                size: Number.isInteger(size) ? size : 0,
+                mimeType: typeof mimeType === 'string' ? mimeType.slice(0, 100) : ''
+            } }]
+        })
+        turn = await startTurn(req.user, conversationId, messageId, content,
+            latestText.slice(0, 60) || 'Attachment conversation', req.body.continueChat === true)
+        if (!turn) return res.status(404).json({ error: 'Conversation not found.' })
+        res.set('X-Conversation-Id', turn.chat.clientId)
+        if (turn.previous) {
+            res.set({ 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' })
+            for (const component of turn.previous.content) {
+                res.write(JSON.stringify({ type: 'component', data: component }) + '\n')
+            }
+            return res.end(JSON.stringify({ type: 'done' }) + '\n')
+        }
+        conversation = [...turn.history, latest]
     }
 
     let latestContent = latestText
@@ -247,7 +290,20 @@ async function assistant(req, res) {
     const client = new AbortController()
     res.once('close', () => client.abort())
     const signal = AbortSignal.any([client.signal, AbortSignal.timeout(90000)])
-    const send = (type, data) => res.write(JSON.stringify({ type, data }) + '\n')
+    const savedReply = []
+    let previousWasDelta = false
+    const send = (type, data) => {
+        if (turn && type === 'component') {
+            savedReply.push(data)
+            previousWasDelta = false
+        }
+        if (turn && type === 'delta') {
+            if (previousWasDelta) savedReply.at(-1).data += data
+            else savedReply.push({ type: 'markdown', data })
+            previousWasDelta = true
+        }
+        return res.write(JSON.stringify({ type, data }) + '\n')
+    }
 
     try {
         let searchQuery = latestText
@@ -401,6 +457,14 @@ async function assistant(req, res) {
                         url: `${whoGuidelineUrl}#page=${page}`
                     }))
                 })
+            }
+            if (turn) {
+                try {
+                    await finishTurn(turn, savedReply)
+                } catch {
+                    send('error', 'The reply could not be saved to your account. Try sending your message again.')
+                    return res.end()
+                }
             }
             send('done')
         } else {

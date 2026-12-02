@@ -1,9 +1,23 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { FaRegUser } from 'react-icons/fa'
+import { useState } from 'react'
+import { useAuth } from '../contexts/AuthContext'
+import { useChat } from '../contexts/ChatContext'
 
 export default function Header() {
     const navigate = useNavigate()
+    const { user, signOut } = useAuth()
+    const { createChat, sending } = useChat()
+    const [error, setError] = useState('')
     const isAssistantPage = useLocation().pathname === '/'
+
+    async function leaveAccount() {
+        try {
+            await signOut()
+            navigate('/', { replace: true })
+        } catch (error) {
+            setError(error.message)
+        }
+    }
     return (
         <header className='border-b border-border pb-4 pt-2 select-none'>
             <div className='flex justify-between items-center flex-wrap gap-1 md:gap-2 px-2'>
@@ -37,16 +51,31 @@ export default function Header() {
                         <li>
                             <button
                                 type='button'
-                                onClick={() => navigate('/', { state: { newChat: true } })}
+                                disabled={sending}
+                                onClick={() => {
+                                    createChat()
+                                    navigate('/', { state: { newChat: true } })
+                                }}
                                 className='hover:bg-border/50 p-2 rounded text-subtext cursor-pointer'
                             >
                                 + New Chats
                             </button>
                         </li>
-                        <li className='hover:bg-border/50 p-2 rounded text-subtext cursor-pointer text-sm md:text-xl'><FaRegUser /></li>
+                        {user ? (
+                            <li className='flex items-center gap-2'>
+                                <span className='max-w-24 truncate' title={user.email}>{user.name}</span>
+                                <button onClick={leaveAccount} className='rounded p-2 hover:bg-border/50'>Sign out</button>
+                            </li>
+                        ) : (
+                            <>
+                                <li><Link to='/sign-in' className='block rounded p-2 hover:bg-border/50'>Sign In</Link></li>
+                                <li><Link to='/sign-up' className='block rounded p-2 hover:bg-border/50'>Sign Up</Link></li>
+                            </>
+                        )}
                     </ul>
                 </div>
             </div>
+            {error && <p role='alert' className='px-2 text-sm text-red-500'>{error}</p>}
         </header>
     )
 }
