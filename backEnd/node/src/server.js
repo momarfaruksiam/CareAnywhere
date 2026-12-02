@@ -77,13 +77,24 @@ app.use((error, req, res, next) => {
 
 // Start server
 const PORT = process.env.PORT || 5000
+let startupStage = 'connecting to MongoDB'
 
 async function startServer() {
-    if (!process.env.JWT_SECRET || Buffer.byteLength(process.env.JWT_SECRET) < 32) {
-        throw new Error('Set JWT_SECRET to a random secret of at least 32 bytes.')
+    const problems = []
+    if (Buffer.byteLength(process.env.JWT_SECRET?.trim() || '') < 32) {
+        problems.push('Set JWT_SECRET to a random secret of at least 32 bytes.')
     }
-    if (!process.env.CARE_ANYWHERE_MONDODB_URL) throw new Error('Set CARE_ANYWHERE_MONDODB_URL.')
+    if (!process.env.CARE_ANYWHERE_MONDODB_URL?.trim()) {
+        problems.push('Set CARE_ANYWHERE_MONDODB_URL to the MongoDB connection string.')
+    }
+    if (problems.length) {
+        for (const problem of problems) console.error('CareAnywhere startup:', problem)
+        process.exitCode = 1
+        return
+    }
+
     await connectDatabase()
+    startupStage = 'initializing the CareAnywhere collections and indexes'
     await Promise.all([
         require('./models/userSchema').init(),
         require('./models/chatSchema').init(),
@@ -98,7 +109,18 @@ async function startServer() {
     })
 }
 
-startServer().catch(() => {
-    console.error('Could not start CareAnywhere. Check MongoDB connectivity and required environment variables.')
+startServer().catch(error => {
+    console.error(`CareAnywhere startup failed while ${startupStage}.`)
+    if (error.code === 18) {
+        console.error('MongoDB rejected the database credentials. Check the connection string in the service environment.')
+    } else if (error.code === 13 || (error.code === 8000 && startupStage.startsWith('initializing'))) {
+        console.error('Check that the database user can read, write, and create indexes in CareAnywhere.')
+    } else if (error.name === 'MongooseServerSelectionError') {
+        console.error('MongoDB was unreachable. Check the Atlas IP access list, cluster status, and connection string.')
+    } else if (error.name === 'MongoParseError') {
+        console.error('The MongoDB connection string has an invalid format.')
+    } else {
+        console.error('Check the MongoDB connection string and the database user’s access to CareAnywhere.')
+    }
     process.exit(1)
 })
